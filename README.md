@@ -14,7 +14,6 @@ The system is a virtual CPU-based HPC simulation using an IaaS client–server d
 |---|---|---|
 | Server | 1 Windows machine (192.168.56.1) | Job submission, metrics, GUI |
 | Root | 1 Ubuntu VM (192.168.56.111) | User Orchestration |
-| Parent | 2 Ubuntu VMs (192.168.56.109, .110) |  Policies VMs: Parent 1 runs ReCore, Parent 2 runs FCFS |
 | User | 8 Ubuntu VMs (192.168.56.101-108) | Users 1-4 under ReCore, users 5-8 under FCFS |
 
 Both groups of users get identical workloads so the results are comparable.
@@ -32,7 +31,6 @@ ReCore/
 ├── server/        # Windows server: job manager, metrics collector
 ├── nodes/
 │   ├── root/      # root VM: cross-rack coordinator
-│   ├── parent/    # parent VMs: ReCore policy and FCFS policy
 │   └── user/      # user VMs: client and simulated job executor
 ├── simulation/    # workload generator, utilization model
 ├── gui/           # dashboard
