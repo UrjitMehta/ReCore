@@ -6,15 +6,15 @@
 
 ReCore lets a running job temporarily lend its underutilized CPU cores to a waiting job. A reserved buffer pool of cores replenishes the lender, so it keeps full capacity if its demand spikes. When the borrower finishes, the cores go back to the lender, and the lender returns the buffer cores to the pool.
 
-The system is a virtual HPC simulation using an IaaS-inspired client–server design. It compares ReCore against First-Come, First-Served (FCFS) on resource utilization, waiting time, completion time, throughput and performance degradation.
+The system is a virtual CPU-based HPC simulation using an IaaS client–server design. It compares ReCore against First-Come, First-Served (FCFS) on resource utilization, waiting time, completion time, throughput and performance degradation.
 
 ## Architecture
 
 | Tier | Machine | Role |
 |---|---|---|
 | Server | 1 Windows machine (192.168.56.1) | Job submission, metrics, GUI |
-| Root | 1 Ubuntu VM (192.168.56.111) | Cross-rack coordination |
-| Parent | 2 Ubuntu VMs (192.168.56.109, .110) | Rack-Cluster-inspired policy: parent 1 runs ReCore, parent 2 runs FCFS |
+| Root | 1 Ubuntu VM (192.168.56.111) | User Orchestration |
+| Parent | 2 Ubuntu VMs (192.168.56.109, .110) |  Policies VMs: Parent 1 runs ReCore, Parent 2 runs FCFS |
 | User | 8 Ubuntu VMs (192.168.56.101-108) | Users 1-4 under ReCore, users 5-8 under FCFS |
 
 Both groups of users get identical workloads so the results are comparable.
