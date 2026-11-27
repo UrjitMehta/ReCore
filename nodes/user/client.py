@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import psutil
+import time
 
 from common.models import JobRequest, VMResourceReport
 from common.protocol import Message, MessageType
@@ -88,10 +89,76 @@ class UserVMClient:
 
         return self._send(endpoint_key="submit", message_type=MessageType.JOB_SUBMISSION, payload={ "job": asdict(request)})
 
+    def get_online_cpu_ids(self) -> list[int]:
+        """Read the CPU IDs currently online inside this Linux VM."""
+
+        online_path = "/sys/devices/system/cpu/online"
+
+        try:
+            with open(online_path, "r", encoding="utf-8") as file:
+                cpu_ranges = file.read().strip()
+
+            online_ids = set()
+
+            for item in cpu_ranges.split(","):
+                if "-" in item:
+                    start, end = map(int, item.split("-", 1))
+                    online_ids.update(range(start, end + 1))
+                else:
+                    online_ids.add(int(item))
+
+            if not online_ids or 0 not in online_ids:
+                raise ValueError("CPU 0 must be online")
+
+            return sorted(online_ids)
+
+        except (OSError, ValueError) as exc:
+            raise UserVMClientError(
+                f"Could not read online CPU IDs: {exc}"
+            ) from exc
+
+
+    def wait_for_online_vcpus(
+        self,
+        expected_count: int,
+        timeout: float = 10.0,
+        interval: float = 0.25,
+    ) -> list[int]:
+        """Wait until the guest reports the expected online CPU count."""
+
+        if expected_count < 1:
+            raise ValueError("expected_count must be at least 1")
+
+        deadline = time.monotonic() + timeout
+
+        while time.monotonic() < deadline:
+            online_cpu_ids = self.get_online_cpu_ids()
+
+            if len(online_cpu_ids) == expected_count and 0 in online_cpu_ids:
+                return online_cpu_ids
+
+            time.sleep(interval)
+
+        actual_cpu_ids = self.get_online_cpu_ids()
+
+        raise UserVMClientError(
+            f"Expected {expected_count} online vCPUs, "
+            f"but {self.vm_id} reports {len(actual_cpu_ids)}: "
+            f"{actual_cpu_ids}"
+        )
+
+
     def request_allocation(self) -> dict[str, Any]:
         """Request the next available allocation for this VM."""
 
-        return self._send(endpoint_key="allocation", message_type=MessageType.RESOURCE_ALLOCATION_REQUEST, payload={ "vm_id": self.vm_id})
+        return self._send(
+            endpoint_key="allocation",
+            message_type=MessageType.RESOURCE_ALLOCATION_REQUEST,
+            payload={
+                "vm_id": self.vm_id,
+                "online_cpu_ids": self.get_online_cpu_ids(),
+            },
+        )
 
     def execute_allocation(self, allocation: dict[str, Any]) -> dict[str, Any]:
         """
@@ -121,9 +188,27 @@ class UserVMClient:
         if request.user_vm_id != self.vm_id:
             raise UserVMClientError("Server allocated a job to the wrong VM")
 
+        expected_vcpus = allocation.get("expected_online_vcpus")
+
+        if (
+            not isinstance(expected_vcpus, int)
+            or isinstance(expected_vcpus, bool)
+            or expected_vcpus < 1
+        ):
+            raise UserVMClientError(
+                "Allocation does not contain a valid expected_online_vcpus value"
+            )
+
+        online_cpu_ids = self.wait_for_online_vcpus(expected_vcpus)
+
         record = self.executor.start_job(request)
 
-        self.report_job_status(request.job_id, status="running", pid=record.pid)
+        self.report_job_status(
+            request.job_id,
+            status="running",
+            pid=record.pid,
+            online_cpu_ids=online_cpu_ids,
+        )
 
         return {"job_id": request.job_id, "status": record.status.value, "pid": record.pid}
 

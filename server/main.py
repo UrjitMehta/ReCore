@@ -28,6 +28,7 @@ import psutil
 import uvicorn
 
 from fastapi import FastAPI, HTTPException
+from server.virtualbox_manager import VirtualBoxManager
 
 from common.models import (JobRequest, VMResourceReport)
 from common.protocol import Message, MessageType, ProtocolError
@@ -45,6 +46,11 @@ class ReCoreServer:
         scheduler_name = scheduler_name.upper()
 
         self.resource_manager = resource_manager
+                # Windows-host controller for runtime VirtualBox CPU changes.
+        self.virtualbox_manager = VirtualBoxManager()
+
+        # Last CPU IDs reported or reconciled for each User VM.
+        self._online_cpu_ids: dict[str, list[int]] = {}
 
         if scheduler_name == "FIFO":
             self.scheduler = FIFOScheduler()
@@ -84,6 +90,33 @@ class ReCoreServer:
             queue.append(allocation)
 
         return scheduled
+
+    def _reconcile_vm_vcpus(self, vm_id: str) -> list[int] | None:
+        """Reconcile a VM's online vCPUs with its current job reservations."""
+
+        online_cpu_ids = self._online_cpu_ids.get(vm_id)
+
+        if not online_cpu_ids:
+            return None
+
+        state = self.resource_manager.get_vm_state(vm_id)
+        target_vcpus = max(1, state.reserved_job_cores)
+
+        if target_vcpus > state.total_capacity:
+            raise RuntimeError(
+                f"Target vCPU count {target_vcpus} exceeds "
+                f"{vm_id}'s logical capacity {state.total_capacity}"
+            )
+
+        reconciled_cpu_ids = self.virtualbox_manager.set_online_vcpus(
+            vm_name=vm_id,
+            target_count=target_vcpus,
+            online_cpu_ids=online_cpu_ids,
+        )
+
+        self._online_cpu_ids[vm_id] = reconciled_cpu_ids
+
+        return reconciled_cpu_ids
 
     def _decode_message(self, data: dict, expected_type: MessageType) -> Message:
         """Validate an incoming protocol message."""
@@ -148,30 +181,89 @@ class ReCoreServer:
             "scheduler": self.scheduler_name,
         }
 
+    
     def request_allocation(self, data: dict) -> dict:
-        """Return the next allocated job for a User VM."""
+        """Return an allocation after reconciling the VM's online CPUs."""
 
-        message = self._decode_message(data, MessageType.RESOURCE_ALLOCATION_REQUEST)
+        message = self._decode_message(
+            data,
+            MessageType.RESOURCE_ALLOCATION_REQUEST,
+        )
 
         vm_id = message.payload.get("vm_id")
+        online_cpu_ids = message.payload.get("online_cpu_ids")
 
         if not vm_id or vm_id != message.sender:
             raise HTTPException(status_code=400, detail="Invalid VM identity")
 
+        if (
+            not isinstance(online_cpu_ids, list)
+            or not online_cpu_ids
+            or any(
+                not isinstance(cpu_id, int) or isinstance(cpu_id, bool)
+                for cpu_id in online_cpu_ids
+            )
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="A valid online_cpu_ids list is required",
+            )
+
         try:
-            self.resource_manager.get_vm_state(vm_id)
+            with self._lock:
+                state = self.resource_manager.get_vm_state(vm_id)
+                queue = self._allocation_queues.setdefault(vm_id, deque())
+
+                if not queue:
+                    self._online_cpu_ids[vm_id] = sorted(set(online_cpu_ids))
+                    return {
+                        "status": "waiting",
+                        "vm_id": vm_id,
+                        "job": None,
+                    }
+
+                # Peek first. Do not remove the job until CPU
+                # reconciliation has completed successfully.
+                allocation = queue[0]
+
+                target_vcpus = max(1, state.reserved_job_cores)
+
+                if target_vcpus > state.total_capacity:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            f"Target vCPU count {target_vcpus} exceeds "
+                            f"{vm_id}'s logical capacity {state.total_capacity}"
+                        ),
+                    )
+
+                reconciled_cpu_ids = self.virtualbox_manager.set_online_vcpus(
+                    vm_name=vm_id,
+                    target_count=target_vcpus,
+                    online_cpu_ids=online_cpu_ids,
+                )
+
+                # Remove the allocation only after successful reconciliation.
+                queue.popleft()
+
+                self._online_cpu_ids[vm_id] = reconciled_cpu_ids
+
+                return {
+                    "status": "allocated",
+                    "vm_id": vm_id,
+                    "expected_online_vcpus": target_vcpus,
+                    **allocation,
+                }
+
+        except HTTPException:
+            raise
+
         except Exception as exc:
-            raise HTTPException(status_code=404, detail=f"Unknown VM: {vm_id}") from exc
+            raise HTTPException(
+                status_code=503,
+                detail=f"CPU reconciliation failed for {vm_id}: {exc}",
+            ) from exc
 
-        with self._lock:
-            queue = self._allocation_queues.setdefault(vm_id, deque())
-
-            if not queue:
-                return {"status": "waiting", "vm_id": vm_id, "job": None}
-
-            allocation = queue.popleft()
-
-        return {"status": "allocated", "vm_id": vm_id, **allocation}
 
     def update_job_status(self, data: dict) -> dict:
         """Process running, completed, and failed job reports."""
@@ -214,6 +306,7 @@ class ReCoreServer:
 
                     self.job_manager.complete_job(job_id)
                     self._schedule_pending()
+                    self._reconcile_vm_vcpus(vm_id)
 
                 elif message.message_type == MessageType.JOB_FAILED:
                     self.job_manager.fail_job(
@@ -227,6 +320,7 @@ class ReCoreServer:
                     )
 
                     self._schedule_pending()
+                    self._reconcile_vm_vcpus(vm_id)
 
                 else:
                     raise HTTPException(status_code=400, detail="Unsupported job status message type")
