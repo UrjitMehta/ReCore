@@ -4,34 +4,47 @@ fifo.py
 
 First-In, First-Out (FIFO) scheduling baseline.
 
-Jobs are dispatched in the same order in which they
-entered the JobManager queue.
+Scheduling policy:
+    1. Examine waiting jobs in submission order, across all VMs.
+    2. Give each job the VM's own capacity, then uncommitted
+       host capacity. FIFO never borrows from other VMs.
+    3. Stop at the first job that does not fit; later jobs wait.
+
+Resource accounting and release are shared with ReCore so the
+two policies can be compared on the same infrastructure.
 """
 
-from typing import Any
-
-from server.scheduler.base import BaseScheduler
+from server.scheduler.recore import ReCoreScheduler
 
 
-class FIFOScheduler(BaseScheduler):
-    """
-    FIFO scheduling implementation.
+class FIFOScheduler(ReCoreScheduler):
+    """Strict submission-order scheduling without lending."""
 
-    The JobManager maintains submission order.
-    FIFO therefore returns pending jobs without
-    changing their order.
-    """
+    stop_at_first_blocked = True
 
-    def __init__(self):
-        super().__init__(name="FIFO")
+    def __init__(self, resource_manager):
+        super().__init__(resource_manager)
+        self.name = "FIFO"
 
-    def schedule(self, pending_jobs: list[Any], resource_state: Any) -> list[Any]:
+    def can_ever_fit(self, vm_id: str, cores: int) -> bool:
         """
-        Return pending jobs in their original submission order.
+        Whether a request could be met on an idle system.
 
-        Resource state is accepted to maintain the common
-        scheduler interface, but FIFO does not use it to
-        rank jobs.
+        A job that never fits would block the queue forever.
         """
 
-        return list(pending_jobs)
+        rm = self.resource_manager
+        vms = rm.snapshot()["vms"]
+
+        unassigned = (
+            rm.host_total_cores
+            - rm.reserve_pool.total_cores
+            - sum(vm["baseline_cores"] for vm in vms.values())
+        )
+
+        return cores <= vms[vm_id]["baseline_cores"] + unassigned
+
+    def _obtain_lent_resources(self, job_id: str, borrower_vm_id: str, required_cores: int) -> None:
+        """FIFO does not borrow."""
+
+        return None

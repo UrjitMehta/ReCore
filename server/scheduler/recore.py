@@ -17,6 +17,7 @@ Resource ownership and lending relationships are maintained
 by ResourceManager, ReservePool, and LendingManager.
 """
 
+from itertools import count
 from threading import RLock
 from typing import Any
 
@@ -34,6 +35,9 @@ from server.resources.reserve_pool import ReservePoolError
 class ReCoreScheduler(BaseScheduler):
     """Resource-aware scheduler using recursive resource lending."""
 
+    # ReCore skips a job that does not fit and tries later ones.
+    stop_at_first_blocked = False
+
     def __init__(self, resource_manager: ResourceManager):
         super().__init__(name="ReCore")
 
@@ -43,6 +47,10 @@ class ReCoreScheduler(BaseScheduler):
         self._job_allocations: dict[str, dict[str, Any]] = {}
 
         self._lock = RLock()
+
+        # Loan IDs must never repeat: a rolled-back loan keeps its ID, so
+        # reusing it would stop that job ever borrowing from that VM again.
+        self._loan_numbers = count()
 
     def schedule(self, pending_jobs: list[Any], resource_state: Any = None) -> list[Any]:
         """
@@ -80,6 +88,8 @@ class ReCoreScheduler(BaseScheduler):
                 allocation = self._allocate_job(job_id=job_id, vm_id=vm_id, requested_cores=requested)
 
                 if allocation is None:
+                    if self.stop_at_first_blocked:
+                        break
                     continue
 
                 self._job_allocations[job_id] = allocation
@@ -101,6 +111,11 @@ class ReCoreScheduler(BaseScheduler):
         """
 
         vm = self.resource_manager.get_vm_state(vm_id)
+
+        limit = self.resource_manager.max_vm_cores
+
+        if limit is not None and vm.reserved_job_cores + requested_cores > limit:
+            return None
 
         existing_available = vm.available_for_jobs
 
@@ -144,6 +159,13 @@ class ReCoreScheduler(BaseScheduler):
 
                 allocation["loan_ids"].extend(loan_ids)
 
+                # Who lent how many, for monitoring and replay.
+                lending = self.resource_manager.lending_manager
+                allocation["loans"] = [
+                    {"lender": lending.get_loan(i).lender_vm_id, "cores": lending.get_loan(i).cores}
+                    for i in loan_ids
+                ]
+
             # Register the complete job reservation only after all
             # required resources have been secured.
             self.resource_manager.reserve_job_cores(vm_id, requested_cores)
@@ -174,7 +196,8 @@ class ReCoreScheduler(BaseScheduler):
         candidates = []
 
         for lender_id, state in vm_snapshots.items():
-            if lender_id == borrower_vm_id:
+            # A powered-off or silent VM must not lend.
+            if lender_id == borrower_vm_id or not state["online"]:
                 continue
 
             lendable = state["lendable_cores"]
@@ -230,7 +253,7 @@ class ReCoreScheduler(BaseScheduler):
                 if amount <= 0:
                     continue
 
-                loan_id = f"{job_id}_{lender_id}_CHILD_{len(created_loans)}"
+                loan_id = f"{job_id}_{lender_id}_CHILD_{next(self._loan_numbers)}"
 
                 self.resource_manager.create_lending(
                     loan_id=loan_id,
@@ -253,14 +276,15 @@ class ReCoreScheduler(BaseScheduler):
 
             own_root_lent = sum(loan.cores for loan in active_loans if loan.lender_vm_id == lender_id and loan.parent_loan_id is None)
 
-            own_capacity = max(0, lender.baseline_cores + lender.direct_cores - occupied_cores - own_root_lent)
+            # lendable_cores already allows for what is busy.
+            own_capacity = max(0, lender.baseline_cores + lender.direct_cores - own_root_lent)
 
             amount = min(remaining, own_capacity, lender.lendable_cores)
 
             if amount <= 0:
                 continue
 
-            loan_id = f"{job_id}_{lender_id}_ROOT_{len(created_loans)}"
+            loan_id = f"{job_id}_{lender_id}_ROOT_{next(self._loan_numbers)}"
 
             try:
                 self.resource_manager.create_lending(

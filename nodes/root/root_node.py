@@ -19,11 +19,13 @@ The Root VM does not:
 """
 
 import argparse
+import time
+from collections import deque
 from typing import Any
 
 import uvicorn
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
 from common.protocol import Message, MessageType, ProtocolError
 from common.transport import HTTPTransport, TransportError
@@ -43,7 +45,8 @@ class RootNode:
 
         self.server_url = server_url.rstrip("/")
 
-        self.transport = HTTPTransport()
+        # CPU resizing makes some replies take longer than the 10 s default.
+        self.transport = HTTPTransport(timeout=60.0)
 
         # Each endpoint preserves the existing UserVMClient contract.
         self.endpoints = {
@@ -104,6 +107,38 @@ class RootNode:
         self.transport.close()
 
 
+class TrafficLog:
+    """What passed through the Root VM, for the monitoring page."""
+
+    def __init__(self):
+        self.events = deque(maxlen=200)
+        self.senders: dict[str, dict] = {}
+
+    def record(self, endpoint: str, data: dict, source_ip: str, outcome: str, milliseconds: float):
+        sender = str(data.get("sender", "?"))
+        kind = str(data.get("message_type", "?"))
+        entry = self.senders.setdefault(sender, {"ip": source_ip, "counts": {}, "last_seen": 0.0, "last_action": 0.0})
+        entry.update(ip=source_ip, last_seen=time.time())
+        entry["counts"][endpoint] = entry["counts"].get(endpoint, 0) + 1
+
+        # Heartbeats, usage reports and empty polls are only counted.
+        quiet = endpoint in ("/heartbeat", "/resources/report") or outcome == "waiting"
+
+        if quiet and not outcome.startswith("error"):
+            return
+
+        entry["last_action"] = time.time()
+        job = data.get("payload", {}) if isinstance(data.get("payload"), dict) else {}
+        job_id = job.get("job_id") or (job.get("job") or {}).get("job_id")
+        self.events.append({
+            "time": time.time(), "from": sender, "ip": source_ip, "endpoint": endpoint,
+            "type": kind, "job_id": job_id, "answer": outcome, "ms": round(milliseconds),
+        })
+
+    def snapshot(self) -> dict:
+        return {"now": time.time(), "senders": dict(self.senders), "events": list(self.events)}
+
+
 def create_app(root: RootNode) -> FastAPI:
     """Create the Root VM FastAPI application."""
 
@@ -115,25 +150,48 @@ def create_app(root: RootNode) -> FastAPI:
     def health():
         return {"status": "running", "role": "ROOT_INTERMEDIARY", "windows_server": root.server_url}
 
+    traffic = TrafficLog()
+
+    def forward(endpoint: str, data: dict, request: Request):
+        source = request.client.host if request.client else "?"
+        started = time.time()
+        outcome = "error"
+
+        try:
+            reply = root.forward_message(endpoint, data)
+            outcome = str(reply.get("job_status") or reply.get("status") or "ok")
+            return reply
+
+        except HTTPException as exc:
+            outcome = f"error {exc.status_code}"
+            raise
+
+        finally:
+            traffic.record(endpoint, data, source, outcome, 1000 * (time.time() - started))
+
+    @app.get("/traffic")
+    def recent_traffic():
+        return traffic.snapshot()
+
     @app.post("/jobs/submit")
-    def submit_job(data: dict):
-        return root.forward_message("/jobs/submit", data)
+    def submit_job(data: dict, request: Request):
+        return forward("/jobs/submit", data, request)
 
     @app.post("/jobs/allocation")
-    def request_allocation(data: dict):
-        return root.forward_message("/jobs/allocation", data)
+    def request_allocation(data: dict, request: Request):
+        return forward("/jobs/allocation", data, request)
 
     @app.post("/jobs/status")
-    def update_job_status(data: dict):
-        return root.forward_message("/jobs/status", data)
+    def update_job_status(data: dict, request: Request):
+        return forward("/jobs/status", data, request)
 
     @app.post("/resources/report")
-    def resource_report(data: dict):
-        return root.forward_message("/resources/report", data)
+    def resource_report(data: dict, request: Request):
+        return forward("/resources/report", data, request)
 
     @app.post("/heartbeat")
-    def heartbeat(data: dict):
-        return root.forward_message("/heartbeat", data)
+    def heartbeat(data: dict, request: Request):
+        return forward("/heartbeat", data, request)
 
     @app.on_event("shutdown")
     def shutdown():

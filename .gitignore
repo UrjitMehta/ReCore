@@ -1,7 +1,14 @@
 __pycache__/
 *.pyc
 myenv312/
-logs/
-results/raw/
+.venv*/
 .vscode/
 .idea/
+
+# New experiment runs stay local; one measured run is kept as a sample.
+results/runs/*
+!results/runs/20261201-193005-overask-all/
+
+# Never commit VM passwords.
+recore-secrets/
+results/

@@ -23,6 +23,7 @@ Reserve-backed replacement cores:
       lending relationship is released.
 """
 
+import time
 from dataclasses import dataclass
 
 from server.resources.reserve_pool import ReservePool
@@ -65,6 +66,10 @@ class VMResourceState:
     # Actual CPU usage reported by the VM.
     used_cores: int = 0
 
+    # Cores the VM's running jobs are measured to keep busy.
+    # None until measured; the full reservation then counts as busy.
+    busy_cores: int | None = None
+
     @property
     def total_capacity(self) -> int:
         """Total capacity currently controlled by this VM."""
@@ -73,11 +78,14 @@ class VMResourceState:
 
     @property
     def available_for_jobs(self) -> int:
-        """Capacity available for additional job commitments."""
+        """
+        Capacity available for this VM's own jobs.
 
-        occupied_cores = max(self.used_cores, self.reserved_job_cores)
+        Reported usage is deliberately ignored here: it only
+        limits what the VM may lend.
+        """
 
-        return max(0, self.total_capacity - occupied_cores)
+        return max(0, self.total_capacity - self.reserved_job_cores)
 
 
     @property
@@ -86,7 +94,17 @@ class VMResourceState:
         Capacity available for lending.
 
         Reserve-backed replacement cores remain excluded.
+
+        A running job that needs fewer cores than it reserved may
+        lend the idle ones. Only the VM's own cores can be lent this
+        way, because each is then replaced from the reserve pool.
         """
+
+        if self.busy_cores is not None and self.reserved_job_cores:
+            idle = self.total_capacity - self.busy_cores - self.reserve_replacement_cores
+            own_unlent = self.baseline_cores + self.direct_cores - self.lent_cores
+
+            return max(0, min(idle, own_unlent))
 
         occupied_cores = max(self.used_cores, self.reserved_job_cores)
 
@@ -116,7 +134,20 @@ class ResourceManager:
         Initially unallocated host capacity = 5
     """
 
-    def __init__(self, host_total_cores: int, reserve_pool_cores: int):
+    def __init__(self, host_total_cores: int, reserve_pool_cores: int, heartbeat_timeout: float | None = None,
+                 spike_buffer: int | None = None, max_vm_cores: int | None = None):
+
+        # A VM cannot run more cores than its configured maximum vCPUs.
+        self.max_vm_cores = max_vm_cores
+
+        # Optional reuse of idle cores. Cores that running jobs reserved but
+        # are measured not to use may be allocated again, keeping this
+        # many back for sudden spikes. None (default) disables it.
+        self.spike_buffer = spike_buffer
+
+        # Seconds a VM may be silent and still lend. None disables the check.
+        self.heartbeat_timeout = heartbeat_timeout
+        self._last_heartbeat: dict[str, float] = {}
 
         if not isinstance(host_total_cores, int) or isinstance(host_total_cores, bool):
             raise TypeError("host_total_cores must be an integer")
@@ -177,6 +208,26 @@ class ResourceManager:
 
         return state
 
+    def record_heartbeat(self, vm_id: str) -> bool:
+        """Record a heartbeat. Return True if the VM has just come online."""
+
+        self._get_vm(vm_id)
+
+        was_online = self.is_online(vm_id)
+        self._last_heartbeat[vm_id] = time.monotonic()
+
+        return not was_online
+
+    def is_online(self, vm_id: str) -> bool:
+        """Whether a VM has been heard from recently enough to lend."""
+
+        if self.heartbeat_timeout is None:
+            return True
+
+        last_seen = self._last_heartbeat.get(vm_id)
+
+        return last_seen is not None and time.monotonic() - last_seen <= self.heartbeat_timeout
+
     def update_usage(self, vm_id: str, used_cores: int) -> VMResourceState:
         """
         Update actual CPU-core usage reported for a VM.
@@ -216,6 +267,7 @@ class ResourceManager:
             )
 
         state.reserved_job_cores += cores
+        state.busy_cores = None
 
         return state
 
@@ -233,6 +285,7 @@ class ResourceManager:
             )
 
         state.reserved_job_cores -= cores
+        state.busy_cores = None
 
         return state
 
@@ -370,7 +423,22 @@ class ResourceManager:
 
         direct = sum(self._direct_allocations.values())
 
-        return (self.host_total_cores - baseline - direct - self.reserve_pool.total_cores)
+        return (self.host_total_cores - baseline - direct - self.reserve_pool.total_cores + self.reclaimable_cores)
+
+    @property
+    def reclaimable_cores(self) -> int:
+        """Measured-idle cores that may be allocated a second time."""
+
+        if self.spike_buffer is None:
+            return 0
+
+        idle = sum(
+            max(0, vm.reserved_job_cores - vm.busy_cores)
+            for vm in self._vms.values()
+            if vm.busy_cores is not None
+        )
+
+        return max(0, idle - self.spike_buffer)
 
     def get_vm_state(self, vm_id: str) -> VMResourceState:
         """Return the resource state of a registered VM."""
@@ -383,9 +451,11 @@ class ResourceManager:
         return {
             "host_total_cores": self.host_total_cores,
             "available_host_cores": self.available_host_cores,
+            "reclaimable_cores": self.reclaimable_cores,
             "reserve_pool": self.reserve_pool.snapshot(),
             "vms": {
                 vm_id: {
+                    "online": self.is_online(vm_id),
                     "baseline_cores": vm.baseline_cores,
                     "direct_cores": vm.direct_cores,
                     "borrowed_cores": vm.borrowed_cores,
@@ -395,6 +465,7 @@ class ResourceManager:
                     ),
                     "used_cores": vm.used_cores,
                     "reserved_job_cores": vm.reserved_job_cores,
+                    "busy_cores": vm.busy_cores,
                     "total_capacity": vm.total_capacity,
                     "available_for_jobs": vm.available_for_jobs,
                     "lendable_cores": vm.lendable_cores,

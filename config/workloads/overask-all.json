@@ -1,0 +1,246 @@
+{
+  "description": "All 8 users submit 3 jobs each; every job asks 2 cores and uses 1",
+  "seed": 71,
+  "jobs": [
+    {
+      "id": "User7-j1",
+      "vm": "User7",
+      "offset": 0.2,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User8-j1",
+      "vm": "User8",
+      "offset": 0.9,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User4-j1",
+      "vm": "User4",
+      "offset": 1.2,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User3-j1",
+      "vm": "User3",
+      "offset": 1.6,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User1-j1",
+      "vm": "User1",
+      "offset": 1.9,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User6-j1",
+      "vm": "User6",
+      "offset": 2.1,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User5-j1",
+      "vm": "User5",
+      "offset": 2.2,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User2-j1",
+      "vm": "User2",
+      "offset": 5.9,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User4-j2",
+      "vm": "User4",
+      "offset": 10.1,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User6-j2",
+      "vm": "User6",
+      "offset": 11.0,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User3-j2",
+      "vm": "User3",
+      "offset": 11.2,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User1-j2",
+      "vm": "User1",
+      "offset": 13.7,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User7-j2",
+      "vm": "User7",
+      "offset": 13.9,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User2-j2",
+      "vm": "User2",
+      "offset": 14.9,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User5-j2",
+      "vm": "User5",
+      "offset": 14.9,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User8-j2",
+      "vm": "User8",
+      "offset": 15.3,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User1-j3",
+      "vm": "User1",
+      "offset": 20.1,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User3-j3",
+      "vm": "User3",
+      "offset": 20.3,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User7-j3",
+      "vm": "User7",
+      "offset": 21.1,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User6-j3",
+      "vm": "User6",
+      "offset": 22.1,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User8-j3",
+      "vm": "User8",
+      "offset": 22.6,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User4-j3",
+      "vm": "User4",
+      "offset": 24.2,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User5-j3",
+      "vm": "User5",
+      "offset": 24.6,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    },
+    {
+      "id": "User2-j3",
+      "vm": "User2",
+      "offset": 26.0,
+      "vcpus": 2,
+      "uses": 1,
+      "epochs": 1300,
+      "label": "ML training: asks 2 cores, uses 1 (1300 epochs)",
+      "command": "python3 -B -m scripts.train {uses} {epochs}"
+    }
+  ]
+}

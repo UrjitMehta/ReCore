@@ -51,9 +51,12 @@ class UserVMClient:
         self.timeout = timeout
 
         self.executor = JobExecutor(vm_id=vm_id)
-        self.transport = HTTPTransport()
+        self.transport = HTTPTransport(timeout=timeout)
 
         self._lock = threading.RLock()
+
+        # CPU time per process at the previous resource report.
+        self._cpu_sample: tuple[float, float, dict] | None = None
 
         # These paths form the client/server HTTP contract.
         # They will be implemented in server/main.py.
@@ -121,7 +124,7 @@ class UserVMClient:
     def wait_for_online_vcpus(
         self,
         expected_count: int,
-        timeout: float = 10.0,
+        timeout: float = 20.0,
         interval: float = 0.25,
     ) -> list[int]:
         """Wait until the guest reports the expected online CPU count."""
@@ -249,6 +252,52 @@ class UserVMClient:
             }
         )
 
+    @staticmethod
+    def _process_times() -> tuple[float, float, dict]:
+        """(monotonic time, wall-clock time, {(pid, start): CPU seconds})"""
+
+        times = {}
+
+        for process in psutil.process_iter():
+            # PID 0 is the Windows idle process: its time is not use.
+            if process.pid == 0:
+                continue
+
+            try:
+                used = process.cpu_times()
+                times[(process.pid, process.create_time())] = used.user + used.system
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+
+        return time.monotonic(), time.time(), times
+
+    def busy_cores(self) -> float:
+        """
+        Cores kept busy since the previous call, from process CPU time.
+
+        The system-wide percentage (psutil.cpu_percent) is sampled at
+        timer ticks, and in these VMs it showed 0.28 cores while a job
+        really used 1.57. Per-process CPU time is measured precisely.
+        """
+
+        if self._cpu_sample is None:
+            self._cpu_sample = self._process_times()
+            time.sleep(0.5)
+
+        then, wall_then, before = self._cpu_sample
+        now, _, after = self._cpu_sample = self._process_times()
+
+        used = 0.0
+
+        for key, seconds in after.items():
+            if key in before:
+                used += seconds - before[key]
+            elif key[1] >= wall_then:
+                # Started since the previous sample.
+                used += seconds
+
+        return max(0.0, used) / max(now - then, 0.05)
+
     def report_resources(self) -> dict[str, Any]:
         """
         Report current VM resource information.
@@ -259,7 +308,7 @@ class UserVMClient:
 
         total_vcpus = psutil.cpu_count(logical=True) or 1
 
-        cpu_usage = psutil.cpu_percent(interval=0.2)
+        cpu_usage = min(100.0, 100.0 * self.busy_cores() / total_vcpus)
 
         running_jobs = len(self.executor.get_running_jobs())
 

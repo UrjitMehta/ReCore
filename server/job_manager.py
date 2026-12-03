@@ -16,6 +16,7 @@ the selected scheduler and ResourceManager.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
@@ -29,6 +30,8 @@ class JobRecord:
 
     request: JobRequest
     status: JobStatus = JobStatus.QUEUED
+    # Server clock, so waiting times do not depend on VM clocks.
+    queued_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     allocated_at: str | None = None
     started_at: str | None = None
     completed_at: str | None = None

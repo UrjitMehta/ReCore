@@ -13,8 +13,10 @@ Responsibilities:
 CPU 0 must remain online.
 """
 
+import logging
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -25,6 +27,10 @@ class VirtualBoxError(RuntimeError):
 
 class VirtualBoxManager:
     """Manage VirtualBox VM CPU configuration from the host."""
+
+    # Pause after each hot-plug operation. Guests that receive several CPUs
+    # at once can leave some attached but offline.
+    cpu_change_delay = 1.0
 
     def __init__(self, vboxmanage_path: str | None = None):
         if vboxmanage_path is None:
@@ -309,25 +315,50 @@ class VirtualBoxManager:
             )
 
         # Remove excess CPUs, starting with the highest CPU ID.
-        while len(online) > target_count:
-            cpu_id = max(online)
+        # A CPU the guest will not release is skipped, not fatal.
+        for cpu_id in sorted(online - {0}, reverse=True):
+            if len(online) <= target_count:
+                break
 
-            self.unplug_cpu(vm_name, cpu_id, online)
-            online.remove(cpu_id)
+            try:
+                self.unplug_cpu(vm_name, cpu_id, online)
+            except VirtualBoxError as exc:
+                logging.warning("Could not remove CPU %s from %s: %s", cpu_id, vm_name, exc)
+            else:
+                online.remove(cpu_id)
+
+            time.sleep(self.cpu_change_delay)
 
         # Add missing CPUs, starting with the lowest offline ID.
-        while len(online) < target_count:
-            offline_ids = sorted(set(range(max_vcpus)) - online)
+        for cpu_id in sorted(set(range(max_vcpus)) - online):
+            if len(online) >= target_count:
+                break
 
-            if not offline_ids:
-                raise VirtualBoxError(
-                    f"No offline CPUs available for {vm_name}."
-                )
+            try:
+                self.plug_cpu(vm_name, cpu_id, online)
+            except VirtualBoxError as exc:
+                if "already attached" not in str(exc):
+                    raise
 
-            cpu_id = offline_ids[0]
+                # VirtualBox has the CPU but the guest is not using it:
+                # detach and add it again. If that fails, use another CPU.
+                logging.warning("Re-adding stale CPU %s of %s", cpu_id, vm_name)
 
-            self.plug_cpu(vm_name, cpu_id, online)
+                try:
+                    self.unplug_cpu(vm_name, cpu_id, online | {cpu_id})
+                    time.sleep(self.cpu_change_delay)
+                    self.plug_cpu(vm_name, cpu_id, online)
+                except VirtualBoxError as retry_exc:
+                    logging.warning("Could not re-add CPU %s of %s: %s", cpu_id, vm_name, retry_exc)
+                    continue
+
             online.add(cpu_id)
+            time.sleep(self.cpu_change_delay)
+
+        if len(online) < target_count:
+            raise VirtualBoxError(
+                f"Could only bring {len(online)} of {target_count} CPUs online in {vm_name}."
+            )
 
         return sorted(online)
 
