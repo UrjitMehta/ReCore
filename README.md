@@ -280,6 +280,7 @@ Experiment results are written to `results/` when you run the project. That fold
 
 - Urjit Mehta
 - Sudharshan Mothukuru
+- Kashyap Shah
 
 ## License
 
